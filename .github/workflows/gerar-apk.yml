@@ -1,0 +1,71 @@
+name: Gerar APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Baixar arquivos do repositório
+        uses: actions/checkout@v4
+
+      - name: Preparar o projeto (aceita o .zip ou a pasta já extraída)
+        run: |
+          if [ -f package.json ]; then
+            echo "APP_DIR=$PWD" >> "$GITHUB_ENV"
+          else
+            ZIP=$(ls *.zip | head -n 1)
+            if [ -z "$ZIP" ]; then echo "Nenhum projeto encontrado (envie o arquivo .zip)"; exit 1; fi
+            unzip -q "$ZIP" -d projeto
+            DIR=$(dirname "$(find projeto -maxdepth 3 -name package.json -not -path '*/node_modules/*' | head -n 1)")
+            echo "APP_DIR=$PWD/$DIR" >> "$GITHUB_ENV"
+          fi
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar bibliotecas (npm install)
+        working-directory: ${{ env.APP_DIR }}
+        run: npm ci || npm install
+
+      - name: Gerar projeto Android
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          CI: 1
+          EXPO_NO_TELEMETRY: 1
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Compilar APK
+        working-directory: ${{ env.APP_DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/casa-organizada.apk"
+
+      - name: Guardar APK (aba Actions)
+        uses: actions/upload-artifact@v4
+        with:
+          name: casa-organizada-apk
+          path: casa-organizada.apk
+
+      - name: Publicar APK em Releases (link direto para o celular)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Casa Organizada ${{ github.run_number }}
+          body: Baixe o arquivo casa-organizada.apk abaixo e instale no Android.
+          files: casa-organizada.apk
